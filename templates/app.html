@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inventario Semillero</title>
+<link rel="icon" href="{{ url_for('static', filename='LOGO semillero.png') }}">
+<script src="/static/tema.js"></script>
+<link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header>
+  <button id="menu-btn" class="ico-btn burger" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="drawer">☰</button>
+  <a class="logo" href="/"><img src="{{ url_for('static', filename='LOGO semillero.png') }}" alt="Semillero"></a>
+  <nav id="tabs" aria-label="Secciones"></nav>
+  <div class="who"><span>{{ u }} <small>({{ rol_label }})</small></span>
+    <button id="tema" class="ico-btn" type="button"></button>
+    {% if rol == 'maestro' %}<button id="gear" class="ico-btn" title="Usuarios y contraseñas" aria-label="Usuarios y contraseñas">⚙</button>{% endif %}
+    <a href="/logout">Salir</a></div>
+</header>
+<div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+<aside id="drawer" class="drawer" aria-label="Menú de navegación" aria-hidden="true">
+  <div class="drawer-head">
+    <strong>Menú</strong>
+    <button id="drawer-close" class="ico-btn" type="button" aria-label="Cerrar menú">✕</button>
+  </div>
+  <div id="drawer-who" class="drawer-who">
+    <span>{{ u }} <small>({{ rol_label }})</small></span>
+    <a href="/logout">Salir</a>
+  </div>
+  <div id="drawer-tabs" class="drawer-tabs"></div>
+</aside>
+<main id="main"></main>
+<script>const ROL="{{ rol }}";</script>
+<script src="/static/app.js"></script>
+</body></html>
