@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inventario Semillero</title>
+<link rel="icon" href="LOGO%20semillero.png">
+<script src="tema.js"></script>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="vista-login" hidden>
+  <button class="ico-btn floating tema" type="button"></button>
+  <form id="fl" class="card login-card">
+    <div class="plate"><img class="login-logo" src="LOGO%20semillero.png" alt="Semillero"></div>
+    <h2>Iniciar sesión</h2>
+    <p class="err" id="le" role="alert"></p>
+    <label>Usuario<input id="lu" autocomplete="username" required></label>
+    <label>Contraseña<input id="lp" type="password" autocomplete="current-password" required></label>
+    <button class="btn">Entrar</button>
+  </form>
+</div>
+<div id="vista-app" hidden>
+  <header>
+    <a class="logo" href="./"><img src="LOGO%20semillero.png" alt="Semillero"></a>
+    <nav id="tabs"></nav>
+    <div class="who"><span id="quien"></span>
+      <button class="ico-btn tema" type="button"></button>
+      <button id="gear" class="ico-btn" type="button" hidden title="Usuarios y contraseñas" aria-label="Usuarios y contraseñas">⚙</button>
+      <a href="#" id="salir">Salir</a></div>
+  </header>
+  <main id="main"></main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body></html>

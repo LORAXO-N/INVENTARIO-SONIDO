@@ -1,16 +1,36 @@
+/* Inventario Semillero · GitHub Pages + Supabase */
 const $=(s,r=document)=>r.querySelector(s), main=$("#main");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ESTADOS=["En Stock","En Préstamo","En Mal estado","Sin Bodega"], E3=ESTADOS.slice(0,3), LIBRES=["En Stock","En Préstamo"];
 const TIPOS={video:"Video",sonido:"Sonido",instrumento:"Instrumentos"};
 const ROLES_L={usuario:"Usuario",bodega:"Bodega",it:"IT",maestro:"Maestro"};
-const ES_IT=ROL==="it"||ROL==="maestro";
-const api=async(url,method="GET",body)=>{
-  const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
-  if(r.status===401)location="/login";
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(j.error||"Ocurrió un error");
-  return j;
+let ROL="",ES_IT=false;
+
+/* ---------- Supabase ---------- */
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const correo=u=>`${u.trim().toLowerCase()}@semillero.app`;
+const db=async q=>{
+  const {data,error}=await q;
+  if(error){
+    if(error.code==="PGRST301"||/jwt expired/i.test(error.message||"")){await sb.auth.signOut();location.reload()}
+    throw new Error(error.message||"Ocurrió un error");
+  }
+  return data;
 };
+const rpc=(f,a)=>db(sb.rpc(f,a));
+const admin=async body=>{
+  const {data,error}=await sb.functions.invoke("admin-usuarios",{body});
+  if(error){let m=error.message;try{const j=await error.context.json();if(j.error)m=j.error}catch(e){}throw new Error(m)}
+  if(data?.error)throw new Error(data.error);
+  return data;
+};
+const limpia=q=>q.replace(/[^\p{L}\p{N} ._-]/gu,"");
+const buscarMat=q=>{const l=limpia(q);return l?db(sb.from("v_materiales").select("*").or(`correlativo.ilike.%${l}%,nombre.ilike.%${l}%`).order("correlativo").limit(6)):Promise.resolve([])};
+const listaMat=tipo=>{let q=sb.from("v_materiales").select("*").order("correlativo");if(tipo)q=q.eq("tipo",tipo);return db(q)};
+const listaBod=async()=>(await db(sb.from("bodegas").select("nombre").order("nombre"))).map(b=>b.nombre);
+const fmt=f=>f?new Date(f).toLocaleString("es-GT",{timeZone:"America/Guatemala",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}):"";
+
+/* ---------- Utilidades de interfaz ---------- */
 const badge=e=>`<span class="badge b${ESTADOS.indexOf(e)}">${esc(e)}</span>`;
 const thumb=m=>m.imagen?`<img class="thumb" src="${esc(m.imagen)}" alt="">`:`<div class="thumb none">—</div>`;
 const filaMal=m=>m.estado==="En Mal estado"?' class="malo"':"";
@@ -50,7 +70,7 @@ function campoMaterial(host,quitable){
   const buscar=debounce(()=>run(async()=>{
     const q=inp.value.trim();
     if(!q){info.innerHTML="";return}
-    const r=await api("/api/buscar?q="+encodeURIComponent(q));
+    const r=await buscarMat(q);
     const sel=r.find(m=>m.correlativo===q.toUpperCase());
     info.innerHTML=sel?detalle(sel):r.map(sug).join("")||`<p class="muted">Sin coincidencias.</p>`;
   }));
@@ -75,12 +95,12 @@ function vales(){
   $("#tipo").onchange=e=>f.classList.toggle("entrada",e.target.value==="Entrada");
   $("#ok").onclick=()=>run(async()=>{
     const items=[...host.querySelectorAll(".mat")].map(w=>({correlativo:$("input",w).value.trim(),mal:$(".malw input",w).checked})).filter(i=>i.correlativo);
-    const v=await api("/api/vales","POST",{items,tipo:$("#tipo").value,persona:$("#persona").value,nota:$("#nota").value});
-    toast(`Vale ${v.id} registrado`);vales();
+    const id=await rpc("registrar_vale",{p_tipo:$("#tipo").value,p_persona:$("#persona").value,p_nota:$("#nota").value,p_items:items});
+    toast(`Vale ${id} registrado`);vales();
   });
 }
 
-/* ---------- Ticket ---------- */
+/* ---------- Ticket (nuevo) ---------- */
 function ticket(){
   main.innerHTML=`<section class="card"><h2>Nuevo ticket</h2>
   <p class="lbl">Correlativo del material con falla</p><div id="mats"></div>
@@ -90,7 +110,7 @@ function ticket(){
   $("#enviar").onclick=()=>run(async()=>{
     const c=$("input",host).value.trim(),desc=$("#desc").value.trim();
     if(!c||!desc)throw new Error("Escribe el correlativo y describe la falla");
-    const r=await api("/api/buscar?q="+encodeURIComponent(c));
+    const r=await buscarMat(c);
     const m=r.find(x=>x.correlativo===c.toUpperCase());
     if(!m)throw new Error("Ese correlativo no existe");
     const o=modal(`<h3>Confirmar ticket</h3><p>Se reportará la falla a IT y el material pasará a «En Mal estado».</p>${detalle(m)}
@@ -98,22 +118,22 @@ function ticket(){
       <div class="acciones"><button class="btn ghost" id="no">Cancelar</button><button class="btn" id="si">Confirmar ticket</button></div>`);
     $("#no",o).onclick=()=>o.remove();
     $("#si",o).onclick=()=>run(async()=>{
-      const t=await api("/api/tickets","POST",{correlativo:m.correlativo,descripcion:desc});
-      o.remove();toast(`Ticket ${t.id} creado`);
+      const id=await rpc("crear_ticket",{p_corr:m.correlativo,p_desc:desc});
+      o.remove();toast(`Ticket ${id} creado`);
       go(ES_IT?"tickets":"ticket");
     });
   });
 }
 
-/* ---------- Listado de tickets ---------- */
+/* ---------- Listado de tickets (IT y Maestro) ---------- */
 async function tickets(){
   await run(async()=>{
-    const ts=await api("/api/tickets");
+    const ts=await db(sb.from("tickets").select("*").order("fecha",{ascending:false}).limit(500));
     main.innerHTML=`<div class="bar"><h2>Listado de tickets</h2><select id="ft" class="search"><option value="Abierto">Abiertos</option><option value="Cerrado">Cerrados</option><option value="">Todos</option></select></div><div class="card tw" id="tb"></div>`;
     const pintar=()=>{
       const f=$("#ft").value,l=ts.filter(t=>!f||t.estado===f);
-      $("#tb").innerHTML=l.length?`<table><tr><th>Ticket</th><th>Fecha</th><th>Material</th><th>Falla</th><th>Reportó</th><th>Estado</th><th></th></tr>${l.map(t=>`<tr><td>${esc(t.id)}</td><td>${esc(t.fecha.slice(0,16))}</td><td>${mats([t.item])}</td><td>${esc(t.descripcion)}</td><td>${perfil(t)}</td>
-        <td><span class="badge ${t.estado==="Abierto"?"b2":"b0"}">${t.estado}</span>${t.estado==="Cerrado"?`<br><small class="muted">${esc(t.cerrado_por)}, ${esc(t.fecha_cierre.slice(0,16))}${t.cierre_nota?"<br>"+esc(t.cierre_nota):""}</small>`:""}</td>
+      $("#tb").innerHTML=l.length?`<table><tr><th>Ticket</th><th>Fecha</th><th>Material</th><th>Falla</th><th>Reportó</th><th>Estado</th><th></th></tr>${l.map(t=>`<tr><td>${esc(t.id)}</td><td>${esc(fmt(t.fecha))}</td><td>${mats([t.item])}</td><td>${esc(t.descripcion)}</td><td>${perfil(t)}</td>
+        <td><span class="badge ${t.estado==="Abierto"?"b2":"b0"}">${t.estado}</span>${t.estado==="Cerrado"?`<br><small class="muted">${esc(t.cerrado_por)}, ${esc(fmt(t.fecha_cierre))}${t.cierre_nota?"<br>"+esc(t.cierre_nota):""}</small>`:""}</td>
         <td>${t.estado==="Abierto"?`<button class="btn ghost" data-c="${esc(t.id)}">Cerrar</button>`:""}</td></tr>`).join("")}</table>`
         :`<p class="muted pad">No hay tickets en esta vista.</p>`;
     };
@@ -127,27 +147,37 @@ function cerrarTicket(id){
   <label class="chk"><input type="checkbox" id="rest" checked>Devolver el material a «En Stock»</label>
   <button class="btn" id="cc">Cerrar ticket</button>`);
   $("#cc",o).onclick=()=>run(async()=>{
-    await api(`/api/tickets/${encodeURIComponent(id)}/cerrar`,"PUT",{nota:$("#nota",o).value,restaurar:$("#rest",o).checked});
+    await rpc("cerrar_ticket",{p_id:id,p_nota:$("#nota",o).value,p_restaurar:$("#rest",o).checked});
     o.remove();toast("Ticket cerrado");tickets();
   });
 }
 
 /* ---------- Historial ---------- */
 function historial(){
-  main.innerHTML=`<div class="bar"><h2>Historial de movimientos</h2><input id="q" class="search" placeholder="Filtrar por nombre o correlativo"></div><div class="card tw" id="tb"></div>`;
-  const cargar=()=>run(async()=>{
-    const r=await api("/api/historial?q="+encodeURIComponent($("#q").value));
-    $("#tb").innerHTML=r.length?`<table><tr><th>Registro</th><th>Fecha</th><th>Tipo</th><th>Materiales</th><th>Persona</th><th>Creado por</th><th>Nota</th></tr>${r.map(v=>`<tr><td>${esc(v.id)}</td><td>${esc(v.fecha.slice(0,16))}</td>
+  main.innerHTML=`<div class="bar"><h2>Historial de movimientos</h2><input id="q" class="search" placeholder="Filtrar por nombre o correlativo"></div><div class="card tw" id="tb"><p class="muted pad">Cargando…</p></div>`;
+  let todo=[];
+  const pintar=()=>{
+    const q=$("#q").value.trim().toLowerCase();
+    const r=!q?todo:todo.filter(v=>[v.id,v.persona,v.usuario,...v.items.flatMap(i=>[i.correlativo,i.nombre])].some(t=>String(t||"").toLowerCase().includes(q)));
+    $("#tb").innerHTML=r.length?`<table><tr><th>Registro</th><th>Fecha</th><th>Tipo</th><th>Materiales</th><th>Persona</th><th>Creado por</th><th>Nota</th></tr>${r.map(v=>`<tr><td>${esc(v.id)}</td><td>${esc(fmt(v.fecha))}</td>
       <td><span class="badge ${v.tipo==="Salida"?"b1":v.tipo==="Entrada"?"b0":"b2"}">${v.tipo}</span></td><td>${mats(v.items)}</td><td>${esc(v.persona||"—")}</td><td>${perfil(v)}</td><td>${esc(v.nota)}</td></tr>`).join("")}</table>`
       :`<p class="muted pad">No hay movimientos que coincidan.</p>`;
+  };
+  run(async()=>{
+    const [vs,ts]=await Promise.all([
+      db(sb.from("vales").select("*").order("fecha",{ascending:false}).limit(300)),
+      ES_IT?db(sb.from("tickets").select("*").order("fecha",{ascending:false}).limit(300)):[]]);
+    todo=[...vs,...ts.map(t=>({id:t.id,fecha:t.fecha,tipo:"Ticket",items:[t.item],persona:"",nota:t.descripcion,usuario:t.usuario,rol:t.rol}))]
+      .sort((a,b)=>b.fecha.localeCompare(a.fecha));
+    pintar();
   });
-  $("#q").oninput=debounce(cargar);cargar();
+  $("#q").oninput=debounce(pintar,150);
 }
 
 /* ---------- Video / Sonido / Instrumentos ---------- */
 async function materiales(tipo){
   await run(async()=>{
-    const [ms,bs]=await Promise.all([api("/api/materiales?tipo="+tipo),api("/api/bodegas")]);
+    const [ms,bs]=await Promise.all([listaMat(tipo),listaBod()]);
     main.innerHTML=`<div class="bar"><h2>${TIPOS[tipo]}</h2><button class="btn" id="add">Agregar Material +</button></div><div class="card tw">`+
       (ms.length?`<table><tr><th>Correlativo</th><th>Imagen</th><th>Material</th><th>Bodegas</th><th>Estado</th><th></th></tr>${ms.map(m=>`<tr${filaMal(m)}><td><b>${esc(m.correlativo)}</b></td><td>${thumb(m)}</td><td>${esc(m.nombre)}</td><td>${chips(m)}</td><td>${badge(m.estado)}</td><td style="white-space:nowrap"><button class="btn ghost" data-e="${esc(m.correlativo)}">Editar</button><button class="btn danger" data-x="${esc(m.correlativo)}">Eliminar</button></td></tr>`).join("")}</table>`
       :`<p class="muted pad">Aún no hay materiales. Usa «Agregar Material +» para crear el primero.</p>`)+`</div>`;
@@ -156,7 +186,7 @@ async function materiales(tipo){
       const x=e.target.closest("[data-x]");
       if(x){const m=ms.find(m=>m.correlativo===x.dataset.x);
         confirmar("Eliminar material",`Se eliminará <strong>${esc(m.nombre)}</strong> (${esc(m.correlativo)}). Los vales y tickets que ya lo mencionan conservarán su registro.`,"Eliminar material",
-          async()=>{await api("/api/materiales/"+encodeURIComponent(m.correlativo),"DELETE");toast("Material eliminado");materiales(tipo)});
+          async()=>{await rpc("eliminar_material",{p_corr:m.correlativo});toast("Material eliminado");materiales(tipo)});
         return}
       const b=e.target.closest("[data-e]");if(b)formMaterial(tipo,ms.find(m=>m.correlativo===b.dataset.e),bs);
     };
@@ -179,9 +209,9 @@ function formMaterial(tipo,m,bs){
   <button class="btn" id="g">Guardar material</button>`);
   $("#f",o).onchange=async e=>{if(e.target.files[0]){img=await resize(e.target.files[0]);$("#pv",o).src=img;$("#pv",o).hidden=false}};
   $("#g",o).onclick=()=>run(async()=>{
-    const body={nombre:$("#n",o).value,imagen:img,tipo,bodegas:[...o.querySelectorAll("[name=bd]:checked")].map(i=>i.value)};
-    if(m){if($("#s",o))body.estado=$("#s",o).value;await api("/api/materiales/"+encodeURIComponent(m.correlativo),"PUT",body)}
-    else await api("/api/materiales","POST",body);
+    const bodegas=[...o.querySelectorAll("[name=bd]:checked")].map(i=>i.value);
+    if(m)await rpc("editar_material",{p_corr:m.correlativo,p_nombre:$("#n",o).value,p_imagen:img||null,p_bodegas:bodegas,p_estado:$("#s",o)?.value??null});
+    else await rpc("crear_material",{p_tipo:tipo,p_nombre:$("#n",o).value,p_imagen:img,p_bodegas:bodegas});
     o.remove();toast("Material guardado");materiales(tipo);
   });
 }
@@ -195,30 +225,30 @@ const selEstado=m=>{
 function abrirBodega(b){
   const o=modal(`<h3>${esc(b)}</h3><p class="muted" style="margin:2px 0 0">Materiales cargados a esta bodega</p><div id="bc"><p class="muted pad">Cargando…</p></div>`,"wide");
   const pintar=()=>run(async()=>{
-    const l=(await api("/api/materiales")).filter(m=>m.bodegas.includes(b));
+    const l=(await listaMat()).filter(m=>m.bodegas.includes(b));
     $("#bc",o).innerHTML=`<div class="cuenta">${E3.map((s,i)=>`<span class="badge b${i}">${s}: ${l.filter(m=>m.estado===s).length}</span>`).join("")}</div>`+
       (l.length?`<div class="tw"><table><tr><th>Correlativo</th><th>Imagen</th><th>Material</th><th>Tipo</th><th>Estado</th></tr>${l.map(m=>`<tr${filaMal(m)}><td><b>${esc(m.correlativo)}</b></td><td>${thumb(m)}</td><td>${esc(m.nombre)}</td><td>${TIPOS[m.tipo]}</td><td>${selEstado(m)}</td></tr>`).join("")}</table></div>`
       :`<p class="muted">Sin materiales asignados.</p>`);
   });
   o.addEventListener("change",e=>{const s=e.target.dataset.s;if(s)run(async()=>{
-    try{await api("/api/materiales/"+encodeURIComponent(s),"PUT",{estado:e.target.value});toast("Estado actualizado");bodegas()}
-    catch(x){throw x}finally{pintar()}
+    try{await rpc("editar_material",{p_corr:s,p_estado:e.target.value});toast("Estado actualizado");bodegas()}
+    finally{pintar()}
   })});
   pintar();
 }
 async function bodegas(){
   await run(async()=>{
-    const [ms,bs]=await Promise.all([api("/api/materiales"),api("/api/bodegas")]);
+    const [ms,bs]=await Promise.all([listaMat(),listaBod()]);
     main.innerHTML=`<div class="bar"><h2>Bodegas</h2>${ES_IT?`<div class="inline"><input id="nb" placeholder="Nombre de la bodega"><button class="btn" id="cb">Crear bodega +</button></div>`:""}</div>`+
     (bs.map(b=>{const l=ms.filter(m=>m.bodegas.includes(b));
       return `<section class="card bod" tabindex="0" role="button" data-o="${esc(b)}" aria-label="Ver materiales de ${esc(b)}"><div class="bar"><div><h3>${esc(b)}</h3><small class="muted">${l.length} ${l.length===1?"material":"materiales"}. Toca para ver el listado.</small></div><div>${E3.map((s,i)=>`<span class="badge b${i}">${s}: ${l.filter(m=>m.estado===s).length}</span>`).join(" ")}${ES_IT?` <button class="btn danger" data-d="${esc(b)}">Eliminar</button>`:""}</div></div></section>`}).join("")
     ||`<p class="muted">${ES_IT?"Crea tu primera bodega con el botón de arriba.":"Aún no hay bodegas. IT o Maestro pueden crearlas."}</p>`);
-    if(ES_IT)$("#cb").onclick=()=>run(async()=>{await api("/api/bodegas","POST",{nombre:$("#nb").value});bodegas()});
+    if(ES_IT)$("#cb").onclick=()=>run(async()=>{await rpc("crear_bodega",{p_nombre:$("#nb").value});bodegas()});
     main.onclick=e=>{
       const d=e.target.closest("[data-d]");
       if(d){const b=d.dataset.d,n=ms.filter(m=>m.bodegas.includes(b)).length;
         confirmar("Eliminar bodega",`Se eliminará la bodega <strong>${esc(b)}</strong>. ${n?`Los ${n} materiales cargados en ella quedarán sin esta bodega, y los que no estén en otra pasarán a «Sin Bodega».`:"No tiene materiales cargados."}`,"Eliminar bodega",
-          async()=>{await api("/api/bodegas/"+encodeURIComponent(b),"DELETE");toast("Bodega eliminada");bodegas()});
+          async()=>{await rpc("eliminar_bodega",{p_nombre:b});toast("Bodega eliminada");bodegas()});
         return}
       const c=e.target.closest("[data-o]");if(c)abrirBodega(c.dataset.o);
     };
@@ -226,58 +256,62 @@ async function bodegas(){
   });
 }
 
-/* ---------- Panel Maestro ---------- */
+/* ---------- Panel Maestro (engrane) ---------- */
 const rolOpts=r=>["usuario","bodega","it"].map(x=>`<option value="${x}" ${r===x?"selected":""}>${ROLES_L[x]}</option>`).join("");
 const filaUsuario=u=>{const m=u.rol==="maestro";return `<tr data-u="${esc(u.nombre)}"><td>${esc(u.nombre)}</td>
-  <td><div class="pw"><input type="password" value="${esc(u.pw)}"><button class="ico" data-v title="Ver u ocultar">👁</button></div></td>
+  <td><div class="pw"><input type="password" value="${esc(u.pw)}" placeholder="Nueva contraseña"><button class="ico" data-v title="Ver u ocultar">👁</button></div></td>
   <td>${m?"Maestro":`<select>${rolOpts(u.rol)}</select>`}</td>
   <td style="white-space:nowrap"><button class="btn ghost" data-sv>Guardar cambios</button>${m?"":`<button class="btn danger" data-rm>Eliminar</button>`}</td></tr>`};
 async function panel(){
-  const us=await api("/api/usuarios");
+  const us=await admin({accion:"listar"});
   const o=modal(`<h3>Usuarios y contraseñas</h3><div class="tw"><table><tr><th>Usuario</th><th>Contraseña</th><th>Rol</th><th></th></tr>${us.map(filaUsuario).join("")}
-  <tr><td><input id="nn" placeholder="Nuevo usuario"></td><td><input id="np" placeholder="Contraseña"></td>
+  <tr><td><input id="nn" placeholder="Nuevo usuario"></td><td><input id="np" placeholder="Contraseña (mín. 6)"></td>
   <td><select id="nr">${rolOpts("usuario")}</select></td><td><button class="btn" id="na">Agregar usuario</button></td></tr></table></div>`,"wide");
   o.addEventListener("click",e=>{
     const t=e.target,tr=t.closest("tr[data-u]");
     if(t.dataset.v!==undefined){const i=tr.querySelector("input");i.type=i.type==="password"?"text":"password"}
-    else if(t.dataset.sv!==undefined)run(async()=>{await api("/api/usuarios/"+encodeURIComponent(tr.dataset.u),"PUT",{pw:tr.querySelector("input").value,rol:tr.querySelector("select")?.value});toast("Cambios guardados")});
+    else if(t.dataset.sv!==undefined)run(async()=>{await admin({accion:"editar",nombre:tr.dataset.u,pw:tr.querySelector("input").value,rol:tr.querySelector("select")?.value});toast("Cambios guardados")});
     else if(t.dataset.rm!==undefined){const n=tr.dataset.u;
       confirmar("Eliminar usuario",`Se eliminará el usuario <strong>${esc(n)}</strong> y ya no podrá ingresar. Sus vales y tickets se conservan en el historial.`,"Eliminar usuario",
-        async()=>{await api("/api/usuarios/"+encodeURIComponent(n),"DELETE");o.remove();toast("Usuario eliminado");panel()})}
-    else if(t.id==="na")run(async()=>{await api("/api/usuarios","POST",{nombre:$("#nn",o).value,pw:$("#np",o).value,rol:$("#nr",o).value});o.remove();toast("Usuario creado");panel()});
+        async()=>{await admin({accion:"eliminar",nombre:n});o.remove();toast("Usuario eliminado");panel()})}
+    else if(t.id==="na")run(async()=>{await admin({accion:"crear",nombre:$("#nn",o).value,pw:$("#np",o).value,rol:$("#nr",o).value});o.remove();toast("Usuario creado");panel()});
   });
 }
-if($("#gear"))$("#gear").onclick=()=>run(panel);
 
 /* ---------- Navegación ---------- */
-const TABS=[["vales","Vales"],["historial","Historial"],["ticket","Ticket"]];
-if(ROL!=="usuario")TABS.push(...Object.entries(TIPOS),["bodegas","Bodegas"]);
-if(ES_IT)TABS.push(["tickets","Listado de tickets"]);
 const VIEWS={vales,historial,ticket,bodegas,tickets};
-
-const drawer=$("#drawer"),backdrop=$("#drawer-backdrop"),menuBtn=$("#menu-btn"),drawerClose=$("#drawer-close");
-function setDrawer(open){
-  if(!drawer||!backdrop)return;
-  drawer.classList.toggle("open",open);
-  drawer.setAttribute("aria-hidden",String(!open));
-  backdrop.hidden=!open;
-  if(menuBtn)menuBtn.setAttribute("aria-expanded",String(open));
-}
-if(menuBtn)menuBtn.onclick=()=>setDrawer(!drawer?.classList.contains("open"));
-if(drawerClose)drawerClose.onclick=()=>setDrawer(false);
-if(backdrop)backdrop.onclick=()=>setDrawer(false);
-addEventListener("keydown",e=>{if(e.key==="Escape"&&drawer?.classList.contains("open"))setDrawer(false)});
-
 function go(t){
   main.onclick=main.onchange=main.onkeydown=null;
-  document.querySelectorAll("#tabs button, #drawer-tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
-  setDrawer(false);
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
   (VIEWS[t]||(()=>materiales(t)))();
 }
-const tabBtnsHtml=TABS.map(([k,l])=>`<button type="button" data-t="${k}">${l}</button>`).join("");
-$("#tabs").innerHTML=tabBtnsHtml;
-if($("#drawer-tabs"))$("#drawer-tabs").innerHTML=tabBtnsHtml;
-const onTabClick=e=>{const b=e.target.closest("button[data-t]");if(b)go(b.dataset.t)};
-$("#tabs").onclick=onTabClick;
-if($("#drawer-tabs"))$("#drawer-tabs").onclick=onTabClick;
-go("vales");
+const mostrar=(v,err)=>{
+  $("#vista-login").hidden=v!=="login";$("#vista-app").hidden=v!=="app";
+  if(v==="login"){$("#le").textContent=err||"";$("#lu").focus()}
+};
+async function arrancar(){
+  try{
+    const {data:{session}}=await sb.auth.getSession();
+    if(!session){mostrar("login");return}
+    const {data:p}=await sb.from("perfiles").select("nombre,rol").eq("id",session.user.id).maybeSingle();
+    if(!p){await sb.auth.signOut();mostrar("login","Tu usuario no tiene un perfil asignado. Pídele al Maestro que lo configure.");return}
+    ROL=p.rol;ES_IT=ROL==="it"||ROL==="maestro";
+    $("#quien").innerHTML=`${esc(p.nombre)} <small>(${ROLES_L[ROL]})</small>`;
+    $("#gear").hidden=ROL!=="maestro";
+    $("#gear").onclick=()=>run(panel);
+    const TABS=[["vales","Vales"],["historial","Historial"],["ticket","Ticket"]];
+    if(ROL!=="usuario")TABS.push(...Object.entries(TIPOS),["bodegas","Bodegas"]);
+    if(ES_IT)TABS.push(["tickets","Listado de tickets"]);
+    $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-t="${k}">${l}</button>`).join("");
+    $("#tabs").onclick=e=>{if(e.target.dataset.t)go(e.target.dataset.t)};
+    mostrar("app");go("vales");
+  }catch(e){mostrar("login","No se pudo conectar. Revisa config.js y tu conexión.")}
+}
+$("#fl").onsubmit=async e=>{
+  e.preventDefault();$("#le").textContent="";
+  const {error}=await sb.auth.signInWithPassword({email:correo($("#lu").value),password:$("#lp").value});
+  if(error){$("#le").textContent="Usuario o contraseña incorrectos";return}
+  $("#lp").value="";arrancar();
+};
+$("#salir").onclick=async e=>{e.preventDefault();await sb.auth.signOut();location.reload()};
+arrancar();
