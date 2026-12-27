@@ -338,3 +338,9 @@ grant execute on function
   crear_ticket(text, text),
   cerrar_ticket(text, text, boolean)
 to authenticated;
+
+-- La Edge Function usa el rol service_role: debe poder leer y escribir las tablas.
+-- (En proyectos nuevos de Supabase las tablas creadas con SQL no se abren solas.)
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
