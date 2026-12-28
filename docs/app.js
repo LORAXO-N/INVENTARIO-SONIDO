@@ -316,8 +316,17 @@ const VIEWS={vales,historial,ticket,bodegas,tickets};
 function go(t){
   main.onclick=main.onchange=main.onkeydown=null;
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
+  $("#seccion").textContent=$("#tabs button.on")?.textContent||"";
   (VIEWS[t]||(()=>materiales(t)))();
 }
+/* Menú lateral (celular) */
+const menu=abrir=>{
+  const o=document.body.classList.toggle("menu-abierto",abrir);
+  $("#burger").setAttribute("aria-expanded",o);$("#burger").setAttribute("aria-label",o?"Cerrar menú":"Abrir menú");
+};
+$("#burger").onclick=()=>menu();$("#velo").onclick=()=>menu(false);$("#cerrar-menu").onclick=()=>menu(false);
+addEventListener("keydown",e=>{if(e.key==="Escape")menu(false)});
+matchMedia("(min-width:901px)").addEventListener("change",()=>menu(false));
 const mostrar=(v,err)=>{
   $("#vista-login").hidden=v!=="login";$("#vista-app").hidden=v!=="app";
   if(v==="login"){$("#le").textContent=err||"";$("#lu").focus()}
@@ -331,12 +340,12 @@ async function arrancar(){
     ROL=p.rol;ES_IT=ROL==="it"||ROL==="maestro";
     $("#quien").innerHTML=`${esc(p.nombre)} <small>(${ROLES_L[ROL]})</small>`;
     $("#gear").hidden=ROL!=="maestro";
-    $("#gear").onclick=()=>run(panel);
+    $("#gear").onclick=()=>{menu(false);run(panel)};
     const TABS=[["vales","Vales"],["historial","Historial"],["ticket","Ticket"]];
     if(ROL!=="usuario")TABS.push(...Object.entries(TIPOS),["bodegas","Bodegas"]);
     if(ES_IT)TABS.push(["tickets","Listado de tickets"]);
     $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-t="${k}">${l}</button>`).join("");
-    $("#tabs").onclick=e=>{if(e.target.dataset.t)go(e.target.dataset.t)};
+    $("#tabs").onclick=e=>{if(e.target.dataset.t){go(e.target.dataset.t);menu(false)}};
     mostrar("app");go("vales");
   }catch(e){mostrar("login","No se pudo conectar. Revisa config.js y tu conexión.")}
 }
