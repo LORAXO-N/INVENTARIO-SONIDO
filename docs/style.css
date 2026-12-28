@@ -89,12 +89,12 @@ tr.malo td{background:var(--badbg)}tr.malo td:first-child{box-shadow:inset 5px 0
 
 /* ---------- Celular y tableta: menú lateral con botón de 3 líneas ---------- */
 @media(max-width:900px){
-  header{flex-wrap:nowrap;align-items:center;gap:10px;padding:0 12px;position:sticky;top:0;z-index:20}
+  header{flex-wrap:nowrap;align-items:center;gap:10px;padding:0 12px;position:sticky;top:0;z-index:40}
   #burger{display:grid;place-items:center;width:42px;height:42px;flex:none}
   .logo{flex:0 1 auto;min-width:0;max-width:46vw;margin:6px 0;padding:3px 8px}
   .logo img{height:34px;max-width:100%;object-fit:contain}
   #seccion{display:block;margin-left:auto;min-width:0;font-family:var(--head);font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #menu{display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;width:min(290px,84vw);z-index:40;background:var(--card);border-right:1px solid var(--line);padding:14px 0 10px;overflow-y:auto;
+  #menu{display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;width:min(290px,84vw);z-index:50;background:var(--card);border-right:1px solid var(--line);padding:14px 0 10px;overflow-y:auto;
         transform:translateX(-102%);visibility:hidden;transition:transform .22s ease,visibility .22s}
   body.menu-abierto #menu{transform:none;visibility:visible}
   #velo{display:block;position:fixed;inset:0;z-index:30;background:rgba(14,22,16,.45);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .2s}
