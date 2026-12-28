@@ -4,6 +4,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const ESTADOS=["En Stock","En Préstamo","En Mal estado","Sin Bodega"], E3=ESTADOS.slice(0,3), LIBRES=["En Stock","En Préstamo"];
 const TIPOS={video:"Video",sonido:"Sonido",instrumento:"Instrumentos"};
 const ROLES_L={usuario:"Usuario",bodega:"Bodega",it:"IT",maestro:"Maestro"};
+const esMovil=()=>matchMedia("(max-width:900px)").matches;
 let ROL="",ES_IT=false;
 
 /* ---------- Supabase ---------- */
@@ -256,7 +257,7 @@ async function bodegas(){
   });
 }
 
-/* ---------- Panel Maestro (engrane) ---------- */
+/* ---------- Panel Maestro (modal en escritorio, pestaña en celular) ---------- */
 const rolOpts=r=>["usuario","bodega","it"].map(x=>`<option value="${x}" ${r===x?"selected":""}>${ROLES_L[x]}</option>`).join("");
 /* Pide la contraseña del Maestro antes de ejecutar la acción (texto ya escapado) */
 function pedirClave(titulo,texto,boton,accion,clase="btn"){
@@ -274,49 +275,70 @@ const filaUsuario=u=>{const m=u.rol==="maestro";return `<tr data-u="${esc(u.nomb
   <td><div class="pw"><input type="password" value="${esc(u.pw)}" placeholder="Nueva contraseña"><button class="ico" data-v title="Ver u ocultar">👁</button></div></td>
   <td>${m?"Maestro":`<select>${rolOpts(u.rol)}</select>`}</td>
   <td style="white-space:nowrap"><button class="btn ghost" data-sv>Guardar cambios</button>${m&&u.yo?"":`<button class="btn danger" data-rm>Eliminar</button>`}</td></tr>`};
-async function panel(){
-  const us=await admin({accion:"listar"});
-  const orig=new Map(us.map(u=>[u.nombre,u.pw]));
-  const o=modal(`<h3>Usuarios y contraseñas</h3>
-  <p class="muted" style="margin:2px 0 12px">Puedes cambiar el nombre, la contraseña y el rol. Agregar, modificar o eliminar a otro Maestro te pide tu contraseña.</p>
-  <div class="tw"><table><tr><th>Usuario</th><th>Contraseña</th><th>Rol</th><th></th></tr>${us.map(filaUsuario).join("")}
-  <tr><td><input id="nn" placeholder="Nuevo usuario"></td><td><input id="np" placeholder="Contraseña (mín. 6)"></td>
-  <td><select id="nr">${rolOpts("usuario")}<option value="maestro">Maestro</option></select></td><td><button class="btn" id="na">Agregar usuario</button></td></tr></table></div>`,"wide");
-  o.addEventListener("click",e=>{
+
+function enlazarPanel(root,orig,recargar,alCerrar=()=>{}){
+  root.addEventListener("click",e=>{
     const t=e.target,tr=t.closest("tr[data-u]");
     if(t.dataset.v!==undefined){const i=$(".pw input",tr);i.type=i.type==="password"?"text":"password"}
     else if(t.dataset.sv!==undefined){
       const n=tr.dataset.u,nuevo=$(".nm",tr).value.trim(),pw=$(".pw input",tr).value;
       const body={accion:"editar",nombre:n,nuevo_nombre:nuevo,rol:tr.querySelector("select")?.value};
       if(pw&&pw!==orig.get(n))body.pw=pw;
-      const enviar=async c=>{await admin({...body,confirmacion:c});o.remove();toast("Cambios guardados");
-        if(tr.dataset.yo!==undefined&&nuevo&&nuevo!==n){toast("Tu usuario cambió: la próxima vez entra con «"+nuevo+"»");setTimeout(()=>location.reload(),1500)}else panel()};
+      const enviar=async c=>{await admin({...body,confirmacion:c});alCerrar();toast("Cambios guardados");
+        if(tr.dataset.yo!==undefined&&nuevo&&nuevo!==n){toast("Tu usuario cambió: la próxima vez entra con «"+nuevo+"»");setTimeout(()=>location.reload(),1500)}else recargar()};
       if(tr.dataset.m!==undefined&&tr.dataset.yo===undefined)
         pedirClave("Modificar a otro Maestro",`Vas a cambiar la cuenta de <strong>${esc(n)}</strong>.`,"Guardar cambios",enviar);
       else run(()=>enviar());
     }
     else if(t.dataset.rm!==undefined){
-      const n=tr.dataset.u,borrar=async c=>{await admin({accion:"eliminar",nombre:n,confirmacion:c});o.remove();toast("Usuario eliminado");panel()};
+      const n=tr.dataset.u,borrar=async c=>{await admin({accion:"eliminar",nombre:n,confirmacion:c});alCerrar();toast("Usuario eliminado");recargar()};
       if(tr.dataset.m!==undefined)
         pedirClave("Eliminar Maestro",`Se eliminará al Maestro <strong>${esc(n)}</strong> y ya no podrá ingresar.`,"Eliminar Maestro",borrar,"btn danger solid");
       else confirmar("Eliminar usuario",`Se eliminará el usuario <strong>${esc(n)}</strong> y ya no podrá ingresar. Sus vales y tickets se conservan en el historial.`,"Eliminar usuario",()=>borrar());
     }
     else if(t.id==="na"){
-      const body={accion:"crear",nombre:$("#nn",o).value.trim(),pw:$("#np",o).value,rol:$("#nr",o).value};
+      const body={accion:"crear",nombre:$("#nn",root).value.trim(),pw:$("#np",root).value,rol:$("#nr",root).value};
       if(!body.nombre||!body.pw){toast("Escribe el usuario y la contraseña",true);return}
-      const crear=async c=>{await admin({...body,confirmacion:c});o.remove();toast("Usuario creado");panel()};
+      const crear=async c=>{await admin({...body,confirmacion:c});alCerrar();toast("Usuario creado");recargar()};
       if(body.rol==="maestro")pedirClave("Agregar otro Maestro",`<strong>${esc(body.nombre)}</strong> tendrá el mismo control total que tú.`,"Agregar Maestro",crear);
       else run(()=>crear());
     }
   });
 }
 
+async function htmlPanel(){
+  const us=await admin({accion:"listar"});
+  const orig=new Map(us.map(u=>[u.nombre,u.pw]));
+  const html=`<p class="muted" style="margin:2px 0 12px">Puedes cambiar el nombre, la contraseña y el rol. Agregar, modificar o eliminar a otro Maestro te pide tu contraseña.</p>
+  <div class="tw"><table class="usuarios-tbl"><tr><th>Usuario</th><th>Contraseña</th><th>Rol</th><th></th></tr>${us.map(filaUsuario).join("")}
+  <tr><td><input id="nn" placeholder="Nuevo usuario"></td><td><input id="np" placeholder="Contraseña (mín. 6)"></td>
+  <td><select id="nr">${rolOpts("usuario")}<option value="maestro">Maestro</option></select></td><td><button class="btn" id="na">Agregar usuario</button></td></tr></table></div>`;
+  return {orig,html};
+}
+
+async function panel(){
+  const {orig,html}=await htmlPanel();
+  const o=modal(`<h3>Usuarios y contraseñas</h3>${html}`,"wide");
+  enlazarPanel(o,orig,()=>run(panel),()=>o.remove());
+}
+
+async function usuariosTab(){
+  main.innerHTML=`<div class="bar"><h2>Usuarios y contraseñas</h2></div><div class="card" id="pu"><p class="muted pad">Cargando…</p></div>`;
+  await run(async()=>{
+    const {orig,html}=await htmlPanel();
+    const host=$("#pu");
+    if(!host)return;
+    host.innerHTML=html;
+    enlazarPanel(host,orig,usuariosTab);
+  });
+}
+
 /* ---------- Navegación ---------- */
-const VIEWS={vales,historial,ticket,bodegas,tickets};
+const VIEWS={vales,historial,ticket,bodegas,tickets,usuarios:usuariosTab};
 function go(t){
   main.onclick=main.onchange=main.onkeydown=null;
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
-  $("#seccion").textContent=$("#tabs button.on")?.textContent||"";
+  $("#seccion").textContent=$("#tabs button.on")?.textContent||(t==="usuarios"?"Usuarios":"");
   (VIEWS[t]||(()=>materiales(t)))();
 }
 /* Menú lateral (celular) */
@@ -340,10 +362,11 @@ async function arrancar(){
     ROL=p.rol;ES_IT=ROL==="it"||ROL==="maestro";
     $("#quien").innerHTML=`${esc(p.nombre)} <small>(${ROLES_L[ROL]})</small>`;
     $("#gear").hidden=ROL!=="maestro";
-    $("#gear").onclick=()=>{menu(false);run(panel)};
+    $("#gear").onclick=()=>{menu(false);if(esMovil())go("usuarios");else run(panel)};
     const TABS=[["vales","Vales"],["historial","Historial"],["ticket","Ticket"]];
     if(ROL!=="usuario")TABS.push(...Object.entries(TIPOS),["bodegas","Bodegas"]);
     if(ES_IT)TABS.push(["tickets","Listado de tickets"]);
+    if(ROL==="maestro")TABS.push(["usuarios","Usuarios"]);
     $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-t="${k}">${l}</button>`).join("");
     $("#tabs").onclick=e=>{if(e.target.dataset.t){go(e.target.dataset.t);menu(false)}};
     mostrar("app");go("vales");
